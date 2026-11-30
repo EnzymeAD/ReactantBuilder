@@ -236,9 +236,6 @@ if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--test_env=MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET})
     BAZEL_BUILD_FLAGS+=(--incompatible_remove_legacy_whole_archive)
     BAZEL_BUILD_FLAGS+=(--nolegacy_whole_archive)
-    # macOS SDK 12.3 libc++ lacks <coroutine>, while clang in C++20 mode sets
-    # __cpp_impl_coroutine and triggers google_cloud_cpp's coroutine header.
-    BAZEL_BUILD_FLAGS+=(--copt=-DGOOGLE_CLOUD_CPP_HAVE_COROUTINES=0)
 fi
 
 if [[ "${target}" == *-mingw* ]]; then
@@ -771,8 +768,10 @@ install_license ../../LICENSE
 # Compiling LLVM components within XLA requires macOS SDK 10.14
 # and then we use `std::reinterpret_pointer_cast` in ReactantExtra
 # which requires macOS SDK 11.3.
-# Install a newer SDK which supports C++20
-sources, script = require_macos_sdk("12.3", sources, script)
+# Install macOS SDK 14.0 for its C++20-capable libc++ (<coroutine>, fixed
+# std::bind_front in __functional/perfect_forward.h) while keeping 12.3
+# deployment compatibility.
+sources, script = require_macos_sdk("14.0", sources, script; deployment_target="12.3")
 
 
 # determine exactly which tarballs we should build
