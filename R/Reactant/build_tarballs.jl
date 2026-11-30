@@ -236,6 +236,9 @@ if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--test_env=MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET})
     BAZEL_BUILD_FLAGS+=(--incompatible_remove_legacy_whole_archive)
     BAZEL_BUILD_FLAGS+=(--nolegacy_whole_archive)
+    # macOS SDK 12.3 libc++ lacks <coroutine>, while clang in C++20 mode sets
+    # __cpp_impl_coroutine and triggers google_cloud_cpp's coroutine header.
+    BAZEL_BUILD_FLAGS+=(--copt=-DGOOGLE_CLOUD_CPP_HAVE_COROUTINES=0)
 fi
 
 if [[ "${target}" == *-mingw* ]]; then
@@ -394,6 +397,10 @@ sed -i -e "s/BB_TARGET/${bb_target}/g" \
 HOST_LD_LIBRARY_PATH="/opt/x86_64-linux-musl/x86_64-linux-musl/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 BAZEL_BUILD_FLAGS+=(--action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
 BAZEL_BUILD_FLAGS+=(--host_action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
+# Actions that clear the environment via `exec env -` (e.g. CcEmbedData running
+# `filewrapper`) drop `LD_LIBRARY_PATH`, so also bake the host libstdc++ path
+# into host tool RPATHs.
+BAZEL_BUILD_FLAGS+=(--host_linkopt=-Wl,-rpath,/opt/x86_64-linux-musl/x86_64-linux-musl/lib64)
 
 export HERMETIC_PYTHON_VERSION=3.12
 
