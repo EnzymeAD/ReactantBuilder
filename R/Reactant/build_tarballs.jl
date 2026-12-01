@@ -123,7 +123,7 @@ mkdir .tmp
 export TMPDIR=`pwd`/.tmp
 export TMP=$TMPDIR
 export TEMP=$TMPDIR
-export BAZEL_CXXOPTS="-std=c++17"
+export BAZEL_CXXOPTS="-std=c++20"
 BAZEL_FLAGS=()
 BAZEL_BUILD_FLAGS=(-c $MODE)
 
@@ -146,7 +146,7 @@ BAZEL_BUILD_FLAGS+=(--action_env=CCACHE_NOHASHDIR=yes)
 # BAZEL_BUILD_FLAGS+=(--action_env=SUPER_VERBOSE=true)
 
 BAZEL_BUILD_FLAGS+=(--verbose_failures)
-BAZEL_BUILD_FLAGS+=(--cxxopt=-std=c++17 --host_cxxopt=-std=c++17)
+BAZEL_BUILD_FLAGS+=(--cxxopt=-std=c++20 --host_cxxopt=-std=c++20)
 BAZEL_BUILD_FLAGS+=(--cxxopt=-DTCP_USER_TIMEOUT=0)
 BAZEL_BUILD_FLAGS+=(--check_visibility=false)
 BAZEL_BUILD_FLAGS+=(--build_tag_filters=-jlrule)
@@ -236,6 +236,10 @@ if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--test_env=MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET})
     BAZEL_BUILD_FLAGS+=(--incompatible_remove_legacy_whole_archive)
     BAZEL_BUILD_FLAGS+=(--nolegacy_whole_archive)
+    # Tag compile flags with the SDK version so the remote cache never serves
+    # objects compiled against an older sysroot's libc++ (e.g. SDK 12.3 lacking
+    # std::source_location).
+    BAZEL_BUILD_FLAGS+=(--copt=-DREACTANT_MACOS_SDK=1400)
 fi
 
 if [[ "${target}" == *-mingw* ]]; then
@@ -394,13 +398,67 @@ sed -i -e "s/BB_TARGET/${bb_target}/g" \
 HOST_LD_LIBRARY_PATH="/opt/x86_64-linux-musl/x86_64-linux-musl/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 BAZEL_BUILD_FLAGS+=(--action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
 BAZEL_BUILD_FLAGS+=(--host_action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
+# Actions that clear the environment via `exec env -` (e.g. CcEmbedData running
+# `filewrapper`) drop `LD_LIBRARY_PATH`, so also bake the host libstdc++ path
+# into host tool RPATHs.
+BAZEL_BUILD_FLAGS+=(--host_linkopt=-Wl,-rpath,/opt/x86_64-linux-musl/x86_64-linux-musl/lib64)
 
 export HERMETIC_PYTHON_VERSION=3.12
+
+if [[ "${bb_full_target}" == *gpu+cuda* ]] && grep -q '^NEW_XLA_PATCHES = \[\]$' WORKSPACE; then
+    # Until Reactant.jl carries the legacy nvcc wrapper C++20 patch in WORKSPACE,
+    # inject it here so nvcc compiles .cu.cc files with -std=c++20 rather than
+    # forcing --std c++17 (which causes an absl::SourceLocation ABI mismatch).
+    python3 - << 'PYEOF'
+import json
+Q = chr(34)
+inner = '\n'.join([
+    "python3 - << 'INNER_EOF'",
+    'f = "gpu/cuda/legacy/crosstool/clang/bin/crosstool_wrapper_driver_is_not_gcc.tpl"',
+    't = open(f).read()',
+    't = t.replace(',
+    "    'nvcc_allowed_std_options += [" + Q + "c++17" + Q + ", " + Q + "c++1z" + Q + "]',",
+    "    'nvcc_std_map[" + Q + "c++2a" + Q + "] = " + Q + "c++20" + Q + "\\n      nvcc_allowed_std_options += [" + Q + "c++17" + Q + ", " + Q + "c++1z" + Q + ", " + Q + "c++20" + Q + ", " + Q + "c++2a" + Q + "]',",
+    ')',
+    't = t.replace(',
+    "    " + Q + "  # Force C++17 dialect (note, everything in just one string!)\\n  nvccopts += ' --std c++17 '" + Q + ",",
+    "    " + Q + "  if not std_options:\\n    # Force C++17 dialect (note, everything in just one string!)\\n    nvccopts += ' --std c++17 '" + Q + ",",
+    ')',
+    'if "-Dlifetimebound=__disabled_lifetimebound" not in t:',
+    '    t = t.replace(',
+    "        " + Q + "  if USE_CLANG_COMPILER:\\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '" + Q + ",",
+    "        " + Q + "  if USE_CLANG_COMPILER:\\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '\\n    if 'c++20' in std_options:\\n      nvccopts += ' -Dconstinit= -Dlifetimebound=__disabled_lifetimebound '" + Q + ",",
+    '    )',
+    'open(f, "w").write(t)',
+    'INNER_EOF',
+])
+outer = '\n'.join([
+    "python3 - << 'OUTER_EOF'",
+    'p = "workspace3.bzl"',
+    's = open(p).read()',
+    "m = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl" + Q + "]'",
+    'if m in s:',
+    "    r = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl" + Q + ", ' + " + repr(json.dumps(inner)) + " + ']'",
+    '    open(p, "w").write(s.replace(m, r, 1))',
+    'OUTER_EOF',
+])
+ws = open('WORKSPACE').read()
+open('WORKSPACE', 'w').write(ws.replace('NEW_XLA_PATCHES = []', 'NEW_XLA_PATCHES = [' + json.dumps(outer) + ']', 1))
+PYEOF
+fi
 
 $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]}
 
 sed -i "s/^cc_library(/cc_library(linkstatic=True,/g" /workspace/bazel_root/*/external/llvm-raw/utils/bazel/llvm-project-overlay/mlir/BUILD.bazel
 sed -i "s/name = \\"protoc\\"/name = \\"protoc\\", features=[\\"fully_static_link\\"]/g" /workspace/bazel_root/*/external/com_google_protobuf/BUILD.bazel
+if [[ "${target}" == *-darwin* ]]; then
+    # macOS SDK 14.0 (Xcode 15 / libc++ 16) allocates on the constexpr heap in
+    # std::string(), so protobuf's C++20 constinit probe passes for a temporary
+    # but fails on `constinit fixed_address_empty_string{}`. Fall back to
+    # GlobalEmptyStringDynamicInit, matching upstream protobuf.
+    sed -i "s/GlobalEmptyStringConstexpr::HasConstexprDefaultConstructor(0)/false/g" \
+        /workspace/bazel_root/*/external/com_google_protobuf/src/google/protobuf/port.h
+fi
 
 LIBREACTANTEXTRA_TARGET=@enzyme_ad//src/enzyme_ad/jax/ReactantExtra:libReactantExtra.so
 LIBREACTANTEXTRA=$($BAZEL ${BAZEL_FLAGS[@]} cquery ${BAZEL_BUILD_FLAGS[@]} --output=files ${LIBREACTANTEXTRA_TARGET})
@@ -764,8 +822,10 @@ install_license ../../LICENSE
 # Compiling LLVM components within XLA requires macOS SDK 10.14
 # and then we use `std::reinterpret_pointer_cast` in ReactantExtra
 # which requires macOS SDK 11.3.
-# Install a newer SDK which supports C++20
-sources, script = require_macos_sdk("12.3", sources, script)
+# Install macOS SDK 14.0 for its C++20-capable libc++ (<coroutine>, fixed
+# std::bind_front in __functional/perfect_forward.h) while keeping 12.3
+# deployment compatibility.
+sources, script = require_macos_sdk("14.0", sources, script; deployment_target="12.3")
 
 
 # determine exactly which tarballs we should build
