@@ -7,7 +7,7 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "Reactant"
 repo = "https://github.com/EnzymeAD/Reactant.jl.git"
-reactant_commit = "b9e3bd0f76235c82716ff3f9c776218d760bdc8f"
+reactant_commit = "a9ffd7a0f1299d258dbce090ce95762447305e4e"
 version = v"0.0.448"
 
 sources = [
@@ -404,48 +404,6 @@ BAZEL_BUILD_FLAGS+=(--host_action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
 BAZEL_BUILD_FLAGS+=(--host_linkopt=-Wl,-rpath,/opt/x86_64-linux-musl/x86_64-linux-musl/lib64)
 
 export HERMETIC_PYTHON_VERSION=3.12
-
-if [[ "${bb_full_target}" == *gpu+cuda* ]] && grep -q '^NEW_XLA_PATCHES = \[\]$' WORKSPACE; then
-    # Until Reactant.jl carries the legacy nvcc wrapper C++20 patch in WORKSPACE,
-    # inject it here so nvcc compiles .cu.cc files with -std=c++20 rather than
-    # forcing --std c++17 (which causes an absl::SourceLocation ABI mismatch).
-    python3 - << 'PYEOF'
-import json
-Q = chr(34)
-inner = '\n'.join([
-    "python3 - << 'INNER_EOF'",
-    'f = "gpu/cuda/legacy/crosstool/clang/bin/crosstool_wrapper_driver_is_not_gcc.tpl"',
-    't = open(f).read()',
-    't = t.replace(',
-    "    'nvcc_allowed_std_options += [" + Q + "c++17" + Q + ", " + Q + "c++1z" + Q + "]',",
-    "    'nvcc_std_map[" + Q + "c++2a" + Q + "] = " + Q + "c++20" + Q + "\\n      nvcc_allowed_std_options += [" + Q + "c++17" + Q + ", " + Q + "c++1z" + Q + ", " + Q + "c++20" + Q + ", " + Q + "c++2a" + Q + "]',",
-    ')',
-    't = t.replace(',
-    "    " + Q + "  # Force C++17 dialect (note, everything in just one string!)\\n  nvccopts += ' --std c++17 '" + Q + ",",
-    "    " + Q + "  if not std_options:\\n    # Force C++17 dialect (note, everything in just one string!)\\n    nvccopts += ' --std c++17 '" + Q + ",",
-    ')',
-    'if "-Dlifetimebound=__disabled_lifetimebound" not in t:',
-    '    t = t.replace(',
-    "        " + Q + "  if USE_CLANG_COMPILER:\\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '" + Q + ",",
-    "        " + Q + "  if USE_CLANG_COMPILER:\\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '\\n    if 'c++20' in std_options:\\n      nvccopts += ' -Dconstinit= -Dlifetimebound=__disabled_lifetimebound '" + Q + ",",
-    '    )',
-    'open(f, "w").write(t)',
-    'INNER_EOF',
-])
-outer = '\n'.join([
-    "python3 - << 'OUTER_EOF'",
-    'p = "workspace3.bzl"',
-    's = open(p).read()',
-    "m = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl" + Q + "]'",
-    'if m in s:',
-    "    r = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl" + Q + ", ' + " + repr(json.dumps(inner)) + " + ']'",
-    '    open(p, "w").write(s.replace(m, r, 1))',
-    'OUTER_EOF',
-])
-ws = open('WORKSPACE').read()
-open('WORKSPACE', 'w').write(ws.replace('NEW_XLA_PATCHES = []', 'NEW_XLA_PATCHES = [' + json.dumps(outer) + ']', 1))
-PYEOF
-fi
 
 $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]}
 
