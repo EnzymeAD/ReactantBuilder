@@ -236,6 +236,10 @@ if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--test_env=MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET})
     BAZEL_BUILD_FLAGS+=(--incompatible_remove_legacy_whole_archive)
     BAZEL_BUILD_FLAGS+=(--nolegacy_whole_archive)
+    # Tag compile flags with the SDK version so the remote cache never serves
+    # objects compiled against an older sysroot's libc++ (e.g. SDK 12.3 lacking
+    # std::source_location).
+    BAZEL_BUILD_FLAGS+=(--copt=-DREACTANT_MACOS_SDK=1400)
 fi
 
 if [[ "${target}" == *-mingw* ]]; then
@@ -401,10 +405,54 @@ BAZEL_BUILD_FLAGS+=(--host_linkopt=-Wl,-rpath,/opt/x86_64-linux-musl/x86_64-linu
 
 export HERMETIC_PYTHON_VERSION=3.12
 
+if [[ "${bb_full_target}" == *gpu+cuda* ]] && grep -q '^NEW_XLA_PATCHES = \[\]$' WORKSPACE; then
+    # Until Reactant.jl carries the legacy nvcc wrapper C++20 patch in WORKSPACE,
+    # inject it here so nvcc compiles .cu.cc files with -std=c++20 rather than
+    # forcing --std c++17 (which causes an absl::SourceLocation ABI mismatch).
+    python3 - << 'PYEOF'
+import json
+inner = (
+    "python3 - << 'INNER_EOF'\n"
+    'f = "gpu/cuda/legacy/crosstool/clang/bin/crosstool_wrapper_driver_is_not_gcc.tpl"\n'
+    "t = open(f).read()\n"
+    "t = t.replace(\n"
+    "    'nvcc_allowed_std_options += [\"c++17\", \"c++1z\"]',\n"
+    "    'nvcc_std_map[\"c++2a\"] = \"c++20\"\\n      nvcc_allowed_std_options += [\"c++17\", \"c++1z\", \"c++20\", \"c++2a\"]',\n"
+    ")\n"
+    "t = t.replace(\n"
+    "    \"  # Force C++17 dialect (note, everything in just one string!)\\n  nvccopts += ' --std c++17 '\",\n"
+    "    \"  if not std_options:\\n    # Force C++17 dialect (note, everything in just one string!)\\n    nvccopts += ' --std c++17 '\",\n"
+    ")\n"
+    'open(f, "w").write(t)\n'
+    "INNER_EOF"
+)
+outer = (
+    "python3 - << 'OUTER_EOF'\n"
+    'p = "workspace3.bzl"\n'
+    "s = open(p).read()\n"
+    "m = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl\"]'\n"
+    "if m in s:\n"
+    "    r = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl\", ' + " + repr(json.dumps(inner)) + " + ']'\n"
+    '    open(p, "w").write(s.replace(m, r, 1))\n'
+    "OUTER_EOF"
+)
+ws = open("WORKSPACE").read()
+open("WORKSPACE", "w").write(ws.replace("NEW_XLA_PATCHES = []", "NEW_XLA_PATCHES = [" + json.dumps(outer) + "]", 1))
+PYEOF
+fi
+
 $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]}
 
 sed -i "s/^cc_library(/cc_library(linkstatic=True,/g" /workspace/bazel_root/*/external/llvm-raw/utils/bazel/llvm-project-overlay/mlir/BUILD.bazel
 sed -i "s/name = \\"protoc\\"/name = \\"protoc\\", features=[\\"fully_static_link\\"]/g" /workspace/bazel_root/*/external/com_google_protobuf/BUILD.bazel
+if [[ "${target}" == *-darwin* ]]; then
+    # macOS SDK 14.0 (Xcode 15 / libc++ 16) allocates on the constexpr heap in
+    # std::string(), so protobuf's C++20 constinit probe passes for a temporary
+    # but fails on `constinit fixed_address_empty_string{}`. Fall back to
+    # GlobalEmptyStringDynamicInit, matching upstream protobuf.
+    sed -i "s/GlobalEmptyStringConstexpr::HasConstexprDefaultConstructor(0)/false/g" \
+        /workspace/bazel_root/*/external/com_google_protobuf/src/google/protobuf/port.h
+fi
 
 LIBREACTANTEXTRA_TARGET=@enzyme_ad//src/enzyme_ad/jax/ReactantExtra:libReactantExtra.so
 LIBREACTANTEXTRA=$($BAZEL ${BAZEL_FLAGS[@]} cquery ${BAZEL_BUILD_FLAGS[@]} --output=files ${LIBREACTANTEXTRA_TARGET})
