@@ -4,6 +4,7 @@ using Base.BinaryPlatforms
 const YGGDRASIL_DIR = "../.."
 include(joinpath(YGGDRASIL_DIR, "fancy_toys.jl"))
 include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
+include(joinpath(@__DIR__, "rocm_runtime.jl"))
 
 name = "Reactant"
 repo = "https://github.com/EnzymeAD/Reactant.jl.git"
@@ -18,6 +19,13 @@ sources = [
 
 # When we run CI in Enzyme-JAX repository we need to be able to change the commit to check out.
 enzyme_jax_commit = get(ENV, "ENZYME_JAX_COMMIT", "")
+
+# The ROCm distributions to build ROCm artifacts against, one artifact each:
+# "multiarch" for the distribution that covers every GPU architecture, whose
+# device kernels for the ROCm libraries are too large to ship, or the `rocm_arch`
+# of a single-family distribution of AMDGPU.jl's ROCm_Runtime ("gfx110x_all",
+# "gfx1150", "gfx94x_dcgpu", ...; see rocm_runtime.jl), which ships with them.
+rocm_archs = ["multiarch"]
 
 # Bash recipe for building across all platforms
 script = raw"""
@@ -53,6 +61,19 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     cd -
 
     export ROCM_PATH=$WORKSPACE/srcdir
+
+    if [[ "${ROCM_ARCH}" == multiarch ]]; then
+        ROCM_AMDGPU_TARGETS="gfx942,gfx1030,gfx1100,gfx1200,gfx1201"
+    else
+        # A single-family distribution holds one device kernel archive per
+        # library and GPU architecture of the family.
+        ROCM_AMDGPU_TARGETS=$(ls $ROCM_PATH/.kpack | sed -n 's/^blas_lib_\(gfx[0-9a-f]*\)\.kpack$/\1/p' | paste -sd, -)
+        if [[ -z "${ROCM_AMDGPU_TARGETS}" ]]; then
+            echo "ERROR: found no device kernel archives in $ROCM_PATH/.kpack"
+            exit 1
+        fi
+    fi
+    echo "Compiling device code for ${ROCM_AMDGPU_TARGETS}"
 
     # ROCm does not seem to get on well with ccache
     # https://github.com/ROCm/TheRock/blob/main/docs/development/windows_support.md#lld-link-error-duplicate-symbol
@@ -356,7 +377,7 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
         --repo_env=DEVICE_LIB_PATH=$ROCM_PATH/amdgcn/bitcode
 
         # anything before 942 hits a 128-bit error
-        --action_env=TF_ROCM_AMDGPU_TARGETS="gfx942,gfx1030,gfx1100,gfx1200,gfx1201"
+        --action_env=TF_ROCM_AMDGPU_TARGETS="${ROCM_AMDGPU_TARGETS}"
 
         --linkopt="-L$ROCM_PATH/lib/rocm_sysdeps/lib"
 
@@ -768,6 +789,22 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     done
     [ $unbundled -eq 0 ]
 
+    if [[ "${ROCM_ARCH}" != multiarch ]]; then
+        # The ROCm libraries keep their device kernels outside the host
+        # library: in a `.kpack` archive per GPU architecture, searched for in
+        # `.kpack` next to the library, and for rocBLAS and hipBLASLt also in
+        # the Tensile libraries under `<library>/library`.
+        for kpack in blas_lib fft_lib miopen_lib solver_lib sparse_lib; do
+            install -Dvm 644 $ROCM_PATH/.kpack/${kpack}_gfx*.kpack -t ${libdir}/.kpack
+        done
+        for library in rocblas hipblaslt; do
+            mkdir -p ${libdir}/${library}
+            cp -rv $ROCM_PATH/lib/${library}/library ${libdir}/${library}/library
+        done
+        # Device code must not look executable to the audit of host binaries.
+        find ${libdir}/.kpack ${libdir}/rocblas ${libdir}/hipblaslt -type f -exec chmod 644 {} +
+    fi
+
 fi
 
 
@@ -828,12 +865,19 @@ platforms = filter(p -> !(Sys.isfreebsd(p)), platforms)
 # Julia builds with libstdc++ C++03 string ABI are somewhat niche, ignore them
 platforms = filter(p -> cxxstring_abi(p) != "cxx03", platforms)
 
+# The platform augmentation picks the ROCm artifact for the GPUs of the host
+# with the platform augmentation of ROCm_Runtime, kept in a module of its own
+# as the two define the same names.
 augment_platform_block="""
+    const rocm_archs = $(repr(rocm_archs))
+    module ROCmRuntime
+    $(rocm_platform_augmentation())
+    end
     $(read(joinpath(@__DIR__, "platform_augmentation.jl"), String))
     """
 
 # for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), platform in platforms
-for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("none", "12.9", "13.1"), rocm_version in ("none", "10.2",), platform in platforms
+for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("none", "12.9", "13.1"), rocm_version in ("none", "10.2",), rocm_arch in ("none", rocm_archs...), platform in platforms
 
     augmented_platform = deepcopy(platform)
     augmented_platform["mode"] = mode
@@ -844,23 +888,24 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
         if cuda_version != "none"
             continue
         end
-        if rocm_version != "none"
+        if rocm_version != "none" || rocm_arch != "none"
             continue
         end
     elseif gpu == "rocm"
         if cuda_version != "none"
             continue
         end
-        if rocm_version == "none"
+        if rocm_version == "none" || rocm_arch == "none"
             continue
         end
         gpu_version = rocm_version
+        augmented_platform["rocm_arch"] = rocm_arch
     else
         @assert gpu == "cuda"
         if cuda_version == "none"
             continue
         end
-        if rocm_version != "none"
+        if rocm_version != "none" || rocm_arch != "none"
             continue
         end
         gpu_version = cuda_version
@@ -906,7 +951,7 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
 
     # When we're running CI for Enzyme-JAX, only build few platforms
     if !isempty(enzyme_jax_commit)
-        if !(gpu == "rocm" || (Sys.islinux(platform) && gpu == "cuda") || (Sys.isapple(platform) && mode == "opt") || (Sys.iswindows(platform)))
+        if !((gpu == "rocm" && rocm_arch == first(rocm_archs)) || (Sys.islinux(platform) && gpu == "cuda") || (Sys.isapple(platform) && mode == "opt") || (Sys.iswindows(platform)))
             continue
         end
     end
@@ -947,6 +992,7 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
     USE_GCPCACHE=$(get(ENV, "GITHUB_ACTIONS", "false") == "true" && startswith(get(ENV, "RUNNER_NAME", ""), "jll"))
     ENZYME_JAX_COMMIT=$(enzyme_jax_commit)
     HERMETIC_ROCM_VERSION=$(hermetic_rocm_version_map[rocm_version])
+    ROCM_ARCH=$(rocm_arch)
     """
     platform_sources = BinaryBuilder.AbstractSource[sources...]
 
@@ -1038,6 +1084,8 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
                   FileSource("https://therock-nightly-tarball.s3.amazonaws.com/therock-dist-linux-gfx94X-dcgpu-6.5.0rc20250610.tar.gz",
                                 "113e44dcd7868ffab92193bbcb8653a374494f0c5b393545f08551ea835a1ee5")
                   )
+               elseif rocm_arch != "multiarch"
+               push!(platform_sources, rocm_dist_source(rocm_version, rocm_arch, arch(platform)))
                elseif rocm_version == "10.2"
                # XLA builds against 10.0.0 (third_party/gpus/rocm/rocm_redist.bzl);
                # 10.2 is the first release whose libamd_comgr links LLVM statically
