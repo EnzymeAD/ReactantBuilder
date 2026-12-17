@@ -66,6 +66,15 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
         done
     done
     ROCM_CLANG_VERSION=$(ls $ROCM_PATH/lib/llvm/lib/clang)
+    # Enzyme-JAX's workspace.bzl perl patch on XLA's rocm_configure.bzl still
+    # calls .realpath on lib/llvm/lib/clang/22/include during repo fetch even
+    # though upstream XLA's _hipcc_resource_include_dirs() dynamically selects
+    # the highest version (${ROCM_CLANG_VERSION}). Keep the 22 symlink so the
+    # unused .realpath succeeds, while spelling hipcc's -isystem paths with
+    # ${ROCM_CLANG_VERSION} below to match _hipcc_resource_include_dirs().
+    if [[ "${ROCM_CLANG_VERSION}" != "22" ]]; then
+        ln -s ${ROCM_CLANG_VERSION} $ROCM_PATH/lib/llvm/lib/clang/22
+    fi
 
     mv $ROCM_PATH/bin/hipcc{,.real}
     mv $ROCM_PATH/lib/llvm/bin/llvm-link{,.real}
