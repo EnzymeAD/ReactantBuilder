@@ -7,13 +7,13 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "Reactant"
 repo = "https://github.com/EnzymeAD/Reactant.jl.git"
-reactant_commit = "071ae0056d73e048d7c294db43573e6d739dbf81"
-version = v"0.0.456"
+reactant_commit = "92e8d1cec715bc6470d858c68d3d065df0e20c30"
+version = v"0.0.457"
 
 sources = [
    GitSource(repo, reactant_commit),
    FileSource("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_alpine-linux_hotspot_21.0.7_6.tar.gz", "79ecc4b213d21ae5c389bea13c6ed23ca4804a45b7b076983356c28105580013"),
-   FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v7.7.0%2B0/Bazel.v7.7.0.x86_64-linux-musl-cxx11.tar.gz", "3ec8875de9a99ffdb239b6b4cde3239f58e5fadcbc261da0173769f42420a43d")
+   FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v8.8.2%2B0/Bazel.v8.8.2.x86_64-linux-musl-cxx11.tar.gz", "670999488ae601efec03fb0e05da9d8e57ee2963b7c55c40e1b0286d3a0dd2f5")
 ]
 
 # When we run CI in Enzyme-JAX repository we need to be able to change the commit to check out.
@@ -87,7 +87,7 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     sed -i -e "s,vrun ,PRE_FLAGS+=( -L$ROCM_PATH/lib ); vrun ,g" `which clang++`
     cp `which clang` $ROCM_PATH/bin/hipcc
     sed -i "s,/opt/x86_64-linux-musl/bin/clang,$ROCM_PATH/bin/hipcc.real,g" $ROCM_PATH/bin/hipcc
-    sed -i -e "s,PRE_FLAGS+=( -nostdinc++,PRE_FLAGS+=( -fuse-cuid=random -nostdinc++ -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${XLA_CLANG_VERSION}/include/cuda_wrappers -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${XLA_CLANG_VERSION}/include,g" $ROCM_PATH/bin/hipcc
+    sed -i -e "s,PRE_FLAGS+=( -nostdinc++,PRE_FLAGS+=( -fuse-cuid=random -nostdinc++ -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${ROCM_CLANG_VERSION}/include/cuda_wrappers -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${ROCM_CLANG_VERSION}/include,g" $ROCM_PATH/bin/hipcc
     sed -i -e "s,export LD_LIBRARY_PATH,POST_FLAGS+=( --rocm-path=$ROCM_PATH -B $ROCM_PATH/lib/llvm/bin); export LD_LIBRARY_PATH,g" $ROCM_PATH/bin/hipcc
     sed -i -e "s,export LD_LIBRARY_PATH,export TMPDIR=/workspace/srcdir/Reactant.jl/deps/ReactantExtra/.tmp; export LD_LIBRARY_PATH,g" $ROCM_PATH/bin/hipcc
     sed -i -e "s,export LD_LIBRARY_PATH,export TMPDIR=/workspace/srcdir/Reactant.jl/deps/ReactantExtra/.tmp; export LD_LIBRARY_PATH,g" /opt/bin/x86_64-linux-musl-cxx11/x86_64-linux-musl-clang
@@ -168,18 +168,16 @@ BAZEL_BUILD_FLAGS+=(--verbose_failures)
 
 BAZEL_BUILD_FLAGS+=(--action_env=TMP=$TMPDIR --action_env=TEMP=$TMPDIR --action_env=TMPDIR=$TMPDIR --sandbox_tmpfs_path=$TMPDIR)
 BAZEL_BUILD_FLAGS+=(--host_action_env=TMP=$TMPDIR --host_action_env=TEMP=$TMPDIR --host_action_env=TMPDIR=$TMPDIR)
+# Bazel 8 always uses platform-based C++ toolchain resolution (--crosstool_top
+# and --host_crosstool_top are ignored). Use //:ygg_host_linux_x86_64 (:bb_host)
+# from Reactant.jl's deps/ReactantExtra/BUILD for the BinaryBuilder musl host.
 BAZEL_BUILD_FLAGS+=(--host_cpu=k8)
-BAZEL_BUILD_FLAGS+=(--host_platform=//:linux_x86_64)
-BAZEL_BUILD_FLAGS+=(--host_crosstool_top=@//:ygg_host_toolchain_suite)
+BAZEL_BUILD_FLAGS+=(--host_platform=//:ygg_host_linux_x86_64)
+BAZEL_BUILD_FLAGS+=(--extra_execution_platforms=//:ygg_host_linux_x86_64)
+YGG_TARGET_TOOLCHAIN=""
 
 # `using_clang` comes from Enzyme-JAX, to handle clang-specific options.
 BAZEL_BUILD_FLAGS+=(--define=using_clang=true)
-
-if [[ "${bb_full_target}" == *gpu+none* ]]; then
-    BAZEL_BUILD_FLAGS+=(--crosstool_top=@//:ygg_cross_compile_toolchain_suite)
-fi
-
-# BAZEL_BUILD_FLAGS+=(--extra_execution_platforms=@xla//tools/toolchains/cross_compile/config:linux_x86_64)
 
 if [[ "${target}" == x86_64-apple-darwin* ]]; then
    BAZEL_CPU=darwin
@@ -194,8 +192,6 @@ elif [[ "${target}" == x86_64-w64-mingw32* ]]; then
 elif [[ "${target}" == aarch64-mingw32* ]]; then
    BAZEL_CPU=arm64_windows
 fi
-
-echo "register_toolchains(\\"//:cc_toolchain_for_ygg_host\\")" >> WORKSPACE
 
 if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--config=macos)
@@ -219,11 +215,11 @@ if [[ "${target}" == *-darwin* ]]; then
     if [[ "${target}" == x86_64* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:darwin_x86_64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_darwin_x86\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_darwin_x86"
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:darwin_arm64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_darwin_arm64\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_darwin_arm64"
     fi
     BAZEL_BUILD_FLAGS+=(--linkopt=-twolevel_namespace)
     BAZEL_BUILD_FLAGS+=(--define=clang_macos_x86_64=true)
@@ -254,11 +250,11 @@ if [[ "${target}" == *-mingw* ]]; then
     if [[ "${target}" == x86_64* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:win_x86_64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_win_x86\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_win_x86"
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:win_arm64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_win_arm64\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_win_arm64"
     fi
 fi
 
@@ -273,12 +269,22 @@ if [[ "${target}" == *-linux-* ]]; then
 
     if [[ "${target}" == x86_64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:linux_x86_64)
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_x86\\")" >> WORKSPACE
+        if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_cuda_x86"
+        elif [[ "${bb_full_target}" == *gpu+rocm* ]]; then
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_rocm_x86"
+        else
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_x86"
+        fi
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:linux_aarch64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
         BAZEL_BUILD_FLAGS+=(--@xla//xla/tsl/framework/contraction:disable_onednn_contraction_kernel=True)
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_aarch64\\")" >> WORKSPACE
+        if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_cuda_aarch64"
+        else
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_aarch64"
+        fi
     fi
 fi
 
@@ -381,6 +387,13 @@ if [[ "${target}" == i686-* ]]; then
     BAZEL_BUILD_FLAGS+=(--define=build_with_mkl=false --define=enable_mkl=false)
 fi
 
+# Append BinaryBuilder target and host --extra_toolchains AFTER --config=cuda*/rocm
+# because Bazel reverses --extra_toolchains (last flag takes highest precedence).
+if [[ -n "${YGG_TARGET_TOOLCHAIN}" ]]; then
+    BAZEL_BUILD_FLAGS+=(--extra_toolchains=${YGG_TARGET_TOOLCHAIN})
+fi
+BAZEL_BUILD_FLAGS+=(--extra_toolchains=//:cc_toolchain_for_ygg_host)
+
 sed -i -e "s/BB_TARGET/${bb_target}/g" \
        -e "s/BB_FULL_TARGET/${bb_full_target}/g" \
        -e "s/GCC_VERSION/${GCC_VERSION}/g" \
@@ -441,35 +454,35 @@ if [[ "${target}" == *-darwin* ]]; then
     # Manually remove `whole-archive` directive for the linker
     sed -i.bak1 -e "/whole-archive/d" \
                 -e "/gc-sections/d" \
-                ${LIBREACTANTEXTRA}-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
-    cc @${LIBREACTANTEXTRA}-2.params
+    cc @${LIBREACTANTEXTRA}-0.params
 elif [[ "${target}" == *mingw32* ]]; then
     $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
     sed -i.bak1 -e "/start-lib/d" \
                 -e "/end-lib/d" \
-                ${LIBREACTANTEXTRA}-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
     sed -i.bak1 -e "s/^ws2_32.lib/-lws2_32/g" \
                 -e "s/^ntdll.lib/-lntdll/g" \
                 -e "s/^winhttp.lib/-lwinhttp/g" \
                 -e "/crypt32.lib/d" \
-                ${LIBREACTANTEXTRA}-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
-    echo "-lole32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-loleaut32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshlwapi" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshell32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshdocvw" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshcore" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lcrypt32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lbcrypt" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lsecur32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lmsvcrt" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-luuid" >> ${LIBREACTANTEXTRA}-2.params
+    echo "-lole32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-loleaut32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshlwapi" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshell32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshdocvw" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshcore" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lcrypt32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lbcrypt" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lsecur32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lmsvcrt" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-luuid" >> ${LIBREACTANTEXTRA}-0.params
 
 
-    clang @${LIBREACTANTEXTRA}-2.params
+    clang @${LIBREACTANTEXTRA}-0.params
 elif [[ "${target}" == aarch64-* ]] && [[ "${HERMETIC_CUDA_VERSION}" == *13.* ]]; then
     $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
 
