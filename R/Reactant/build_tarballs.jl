@@ -13,7 +13,7 @@ version = v"0.0.456"
 sources = [
    GitSource(repo, reactant_commit),
    FileSource("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_alpine-linux_hotspot_21.0.7_6.tar.gz", "79ecc4b213d21ae5c389bea13c6ed23ca4804a45b7b076983356c28105580013"),
-   FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v7.7.0%2B0/Bazel.v7.7.0.x86_64-linux-musl-cxx11.tar.gz", "3ec8875de9a99ffdb239b6b4cde3239f58e5fadcbc261da0173769f42420a43d")
+   FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v8.8.2%2B0/Bazel.v8.8.2.x86_64-linux-musl-cxx11.tar.gz", "670999488ae601efec03fb0e05da9d8e57ee2963b7c55c40e1b0286d3a0dd2f5")
 ]
 
 # When we run CI in Enzyme-JAX repository we need to be able to change the commit to check out.
@@ -132,9 +132,10 @@ BAZEL_FLAGS+=(--server_javabase=$JAVA_HOME)
 # BAZEL_FLAGS+=(--extra_toolchains=@local_jdk//:all)
 
 BAZEL_BUILD_FLAGS+=(--jobs ${nproc})
+BAZEL_BUILD_FLAGS+=(--enable_workspace --incompatible_disallow_empty_glob=false)
 
 if [[ "${USE_GCPCACHE}" == "true" ]]; then
-	BAZEL_BUILD_FLAGS+=(--config=jll_cache_push)
+	BAZEL_BUILD_FLAGS+=(--config=jll_cache_push --rewind_lost_inputs)
 fi
 
 # Use ccache to speedup re-builds
