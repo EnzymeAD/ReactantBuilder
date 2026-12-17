@@ -132,10 +132,9 @@ BAZEL_FLAGS+=(--server_javabase=$JAVA_HOME)
 # BAZEL_FLAGS+=(--extra_toolchains=@local_jdk//:all)
 
 BAZEL_BUILD_FLAGS+=(--jobs ${nproc})
-BAZEL_BUILD_FLAGS+=(--enable_workspace --incompatible_disallow_empty_glob=false)
 
 if [[ "${USE_GCPCACHE}" == "true" ]]; then
-	BAZEL_BUILD_FLAGS+=(--config=jll_cache_push --rewind_lost_inputs)
+	BAZEL_BUILD_FLAGS+=(--config=jll_cache_push)
 fi
 
 # Use ccache to speedup re-builds
@@ -170,192 +169,11 @@ BAZEL_BUILD_FLAGS+=(--verbose_failures)
 BAZEL_BUILD_FLAGS+=(--action_env=TMP=$TMPDIR --action_env=TEMP=$TMPDIR --action_env=TMPDIR=$TMPDIR --sandbox_tmpfs_path=$TMPDIR)
 BAZEL_BUILD_FLAGS+=(--host_action_env=TMP=$TMPDIR --host_action_env=TEMP=$TMPDIR --host_action_env=TMPDIR=$TMPDIR)
 # Bazel 8 always uses platform-based C++ toolchain resolution (--crosstool_top
-# and --host_crosstool_top are ignored). Distinguish the BinaryBuilder musl
-# exec/host platform from the cross-compiled target platform via :bb_role.
-if grep -q 'name = "bb_role"' BUILD; then
-    YGG_TC_PREFIX="//"
-else
-    YGG_TC_PREFIX="//bb_toolchains"
-    mkdir -p bb_toolchains
-    cat > bb_toolchains/BUILD << 'BB_TC_EOF'
-package(default_visibility = ["//visibility:public"])
-
-constraint_setting(
-    name = "bb_role",
-    default_constraint_value = ":bb_target",
-)
-
-constraint_value(
-    name = "bb_host",
-    constraint_setting = ":bb_role",
-)
-
-constraint_value(
-    name = "bb_target",
-    constraint_setting = ":bb_role",
-)
-
-platform(
-    name = "ygg_host_linux_x86_64",
-    constraint_values = [
-        "@platforms//os:linux",
-        "@platforms//cpu:x86_64",
-        ":bb_host",
-    ],
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_host",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    toolchain = "//:ygg_host_toolchain",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_x86",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_target",
-    ],
-    toolchain = "//:ygg_x86_toolchain",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_aarch64",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    target_compatible_with = [
-        "@platforms//cpu:aarch64",
-        "@platforms//os:linux",
-        ":bb_target",
-    ],
-    toolchain = "//:ygg_aarch64_toolchain",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_darwin_x86",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:macos",
-        ":bb_target",
-    ],
-    toolchain = "//:ygg_darwin_x86_toolchain",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_darwin_arm64",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    target_compatible_with = [
-        "@platforms//cpu:arm64",
-        "@platforms//os:macos",
-        ":bb_target",
-    ],
-    toolchain = "//:ygg_darwin_arm64_toolchain",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_win_x86",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:windows",
-        ":bb_target",
-    ],
-    toolchain = "//:ygg_win_x86_toolchain",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_cuda_x86",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    tags = ["manual"],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_target",
-    ],
-    toolchain = "@local_config_cuda//crosstool:cc-compiler-local",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_cuda_aarch64",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    tags = ["manual"],
-    target_compatible_with = [
-        "@platforms//cpu:aarch64",
-        "@platforms//os:linux",
-        ":bb_target",
-    ],
-    toolchain = "@local_config_cuda//crosstool:cc-compiler-local",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-
-toolchain(
-    name = "cc_toolchain_for_ygg_rocm_x86",
-    exec_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_host",
-    ],
-    tags = ["manual"],
-    target_compatible_with = [
-        "@platforms//cpu:x86_64",
-        "@platforms//os:linux",
-        ":bb_target",
-    ],
-    toolchain = "@local_config_rocm//crosstool:cc-compiler-local",
-    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
-)
-BB_TC_EOF
-fi
-
+# and --host_crosstool_top are ignored). Use //:ygg_host_linux_x86_64 (:bb_host)
+# from Reactant.jl's deps/ReactantExtra/BUILD for the BinaryBuilder musl host.
 BAZEL_BUILD_FLAGS+=(--host_cpu=k8)
-BAZEL_BUILD_FLAGS+=(--host_platform=${YGG_TC_PREFIX}:ygg_host_linux_x86_64)
-BAZEL_BUILD_FLAGS+=(--extra_execution_platforms=${YGG_TC_PREFIX}:ygg_host_linux_x86_64)
+BAZEL_BUILD_FLAGS+=(--host_platform=//:ygg_host_linux_x86_64)
+BAZEL_BUILD_FLAGS+=(--extra_execution_platforms=//:ygg_host_linux_x86_64)
 YGG_TARGET_TOOLCHAIN=""
 
 # `using_clang` comes from Enzyme-JAX, to handle clang-specific options.
@@ -397,11 +215,11 @@ if [[ "${target}" == *-darwin* ]]; then
     if [[ "${target}" == x86_64* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:darwin_x86_64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_darwin_x86"
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_darwin_x86"
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:darwin_arm64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_darwin_arm64"
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_darwin_arm64"
     fi
     BAZEL_BUILD_FLAGS+=(--linkopt=-twolevel_namespace)
     BAZEL_BUILD_FLAGS+=(--define=clang_macos_x86_64=true)
@@ -432,11 +250,11 @@ if [[ "${target}" == *-mingw* ]]; then
     if [[ "${target}" == x86_64* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:win_x86_64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_win_x86"
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_win_x86"
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:win_arm64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_win_arm64"
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_win_arm64"
     fi
 fi
 
@@ -452,20 +270,20 @@ if [[ "${target}" == *-linux-* ]]; then
     if [[ "${target}" == x86_64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:linux_x86_64)
         if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
-            YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_cuda_x86"
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_cuda_x86"
         elif [[ "${bb_full_target}" == *gpu+rocm* ]]; then
-            YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_rocm_x86"
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_rocm_x86"
         else
-            YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_x86"
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_x86"
         fi
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:linux_aarch64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
         BAZEL_BUILD_FLAGS+=(--@xla//xla/tsl/framework/contraction:disable_onednn_contraction_kernel=True)
         if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
-            YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_cuda_aarch64"
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_cuda_aarch64"
         else
-            YGG_TARGET_TOOLCHAIN="${YGG_TC_PREFIX}:cc_toolchain_for_ygg_aarch64"
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_aarch64"
         fi
     fi
 fi
@@ -574,7 +392,7 @@ fi
 if [[ -n "${YGG_TARGET_TOOLCHAIN}" ]]; then
     BAZEL_BUILD_FLAGS+=(--extra_toolchains=${YGG_TARGET_TOOLCHAIN})
 fi
-BAZEL_BUILD_FLAGS+=(--extra_toolchains=${YGG_TC_PREFIX}:cc_toolchain_for_ygg_host)
+BAZEL_BUILD_FLAGS+=(--extra_toolchains=//:cc_toolchain_for_ygg_host)
 
 sed -i -e "s/BB_TARGET/${bb_target}/g" \
        -e "s/BB_FULL_TARGET/${bb_full_target}/g" \
