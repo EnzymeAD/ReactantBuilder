@@ -447,35 +447,35 @@ if [[ "${target}" == *-darwin* ]]; then
     # Manually remove `whole-archive` directive for the linker
     sed -i.bak1 -e "/whole-archive/d" \
                 -e "/gc-sections/d" \
-                ${LIBREACTANTEXTRA}-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
-    cc @${LIBREACTANTEXTRA}-2.params
+    cc @${LIBREACTANTEXTRA}-0.params
 elif [[ "${target}" == *mingw32* ]]; then
     $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
     sed -i.bak1 -e "/start-lib/d" \
                 -e "/end-lib/d" \
-                ${LIBREACTANTEXTRA}-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
     sed -i.bak1 -e "s/^ws2_32.lib/-lws2_32/g" \
                 -e "s/^ntdll.lib/-lntdll/g" \
                 -e "s/^winhttp.lib/-lwinhttp/g" \
                 -e "/crypt32.lib/d" \
-                ${LIBREACTANTEXTRA}-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
-    echo "-lole32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-loleaut32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshlwapi" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshell32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshdocvw" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lshcore" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lcrypt32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lbcrypt" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lsecur32" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-lmsvcrt" >> ${LIBREACTANTEXTRA}-2.params
-    echo "-luuid" >> ${LIBREACTANTEXTRA}-2.params
+    echo "-lole32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-loleaut32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshlwapi" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshell32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshdocvw" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshcore" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lcrypt32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lbcrypt" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lsecur32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lmsvcrt" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-luuid" >> ${LIBREACTANTEXTRA}-0.params
 
 
-    clang @${LIBREACTANTEXTRA}-2.params
+    clang @${LIBREACTANTEXTRA}-0.params
 elif [[ "${target}" == aarch64-* ]] && [[ "${HERMETIC_CUDA_VERSION}" == *13.* ]]; then
     $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
 
