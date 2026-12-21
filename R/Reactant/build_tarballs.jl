@@ -1058,8 +1058,8 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
                # instead of pulling in lib/llvm/lib/libLLVM.so next to the LLVM in
                # libReactantExtra (ROCm/TheRock#3731, ROCm/llvm-project#2389).
                push!(platform_sources,
-                  FileSource("https://rc.repo.amd.com/rocm/core/tarball/therock-dist-linux-multiarch-10.2.0rc0.tar.gz",
-                                "612f68eabc5bb51905413a9b84d72e0a37a3f0c2a8a880cec018f85219d1890d")
+                  FileSource("https://stable.repo.amd.com/rocm/core/tarball/therock-dist-linux-multiarch-10.2.0.tar.gz",
+                                "6ac0b54de1a410b9727c37607c4c2cb6b4795c3db0a9b01393bccc8d8d01e87b")
                   )
                end
         end
