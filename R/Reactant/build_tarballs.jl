@@ -7,13 +7,13 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "Reactant"
 repo = "https://github.com/EnzymeAD/Reactant.jl.git"
-reactant_commit = "772bfc715eda500412e3fbe828574e686b56a75b"
-version = v"0.0.439"
+reactant_commit = "c856615db586082ef937ef74f13ec232db948612"
+version = v"0.0.460"
 
 sources = [
    GitSource(repo, reactant_commit),
    FileSource("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_alpine-linux_hotspot_21.0.7_6.tar.gz", "79ecc4b213d21ae5c389bea13c6ed23ca4804a45b7b076983356c28105580013"),
-   FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v7.7.0%2B0/Bazel.v7.7.0.x86_64-linux-musl-cxx11.tar.gz", "3ec8875de9a99ffdb239b6b4cde3239f58e5fadcbc261da0173769f42420a43d")
+   FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v8.8.2%2B0/Bazel.v8.8.2.x86_64-linux-musl-cxx11.tar.gz", "670999488ae601efec03fb0e05da9d8e57ee2963b7c55c40e1b0286d3a0dd2f5")
 ]
 
 # When we run CI in Enzyme-JAX repository we need to be able to change the commit to check out.
@@ -87,7 +87,7 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     sed -i -e "s,vrun ,PRE_FLAGS+=( -L$ROCM_PATH/lib ); vrun ,g" `which clang++`
     cp `which clang` $ROCM_PATH/bin/hipcc
     sed -i "s,/opt/x86_64-linux-musl/bin/clang,$ROCM_PATH/bin/hipcc.real,g" $ROCM_PATH/bin/hipcc
-    sed -i -e "s,PRE_FLAGS+=( -nostdinc++,PRE_FLAGS+=( --offload-compress -Wno-unused-command-line-argument -fuse-cuid=random -nostdinc++ -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${XLA_CLANG_VERSION}/include/cuda_wrappers -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${XLA_CLANG_VERSION}/include,g" $ROCM_PATH/bin/hipcc
+    sed -i -e "s,PRE_FLAGS+=( -nostdinc++,PRE_FLAGS+=( --offload-compress -Wno-unused-command-line-argument -fuse-cuid=random -nostdinc++ -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${ROCM_CLANG_VERSION}/include/cuda_wrappers -isystem/workspace/bazel_root/097636303b1142f44508c1d8e3494e4b/external/local_config_rocm/rocm/rocm_dist/lib/llvm/lib/clang/${ROCM_CLANG_VERSION}/include,g" $ROCM_PATH/bin/hipcc
     sed -i -e "s,export LD_LIBRARY_PATH,POST_FLAGS+=( --rocm-path=$ROCM_PATH -B $ROCM_PATH/lib/llvm/bin); export LD_LIBRARY_PATH,g" $ROCM_PATH/bin/hipcc
     sed -i -e "s,export LD_LIBRARY_PATH,export TMPDIR=/workspace/srcdir/Reactant.jl/deps/ReactantExtra/.tmp; export LD_LIBRARY_PATH,g" $ROCM_PATH/bin/hipcc
     sed -i -e "s,export LD_LIBRARY_PATH,export TMPDIR=/workspace/srcdir/Reactant.jl/deps/ReactantExtra/.tmp; export LD_LIBRARY_PATH,g" /opt/bin/x86_64-linux-musl-cxx11/x86_64-linux-musl-clang
@@ -123,7 +123,6 @@ mkdir .tmp
 export TMPDIR=`pwd`/.tmp
 export TMP=$TMPDIR
 export TEMP=$TMPDIR
-export BAZEL_CXXOPTS="-std=c++17"
 BAZEL_FLAGS=()
 BAZEL_BUILD_FLAGS=(-c $MODE)
 
@@ -146,8 +145,8 @@ BAZEL_BUILD_FLAGS+=(--action_env=CCACHE_NOHASHDIR=yes)
 # BAZEL_BUILD_FLAGS+=(--action_env=SUPER_VERBOSE=true)
 
 BAZEL_BUILD_FLAGS+=(--verbose_failures)
-BAZEL_BUILD_FLAGS+=(--cxxopt=-std=c++17 --host_cxxopt=-std=c++17)
 BAZEL_BUILD_FLAGS+=(--cxxopt=-DTCP_USER_TIMEOUT=0)
+BAZEL_BUILD_FLAGS+=(--cxxopt=-D__STDC_FORMAT_MACROS)
 BAZEL_BUILD_FLAGS+=(--check_visibility=false)
 BAZEL_BUILD_FLAGS+=(--build_tag_filters=-jlrule)
 BAZEL_BUILD_FLAGS+=(--experimental_cc_shared_library)
@@ -169,18 +168,16 @@ BAZEL_BUILD_FLAGS+=(--verbose_failures)
 
 BAZEL_BUILD_FLAGS+=(--action_env=TMP=$TMPDIR --action_env=TEMP=$TMPDIR --action_env=TMPDIR=$TMPDIR --sandbox_tmpfs_path=$TMPDIR)
 BAZEL_BUILD_FLAGS+=(--host_action_env=TMP=$TMPDIR --host_action_env=TEMP=$TMPDIR --host_action_env=TMPDIR=$TMPDIR)
+# Bazel 8 always uses platform-based C++ toolchain resolution (--crosstool_top
+# and --host_crosstool_top are ignored). Use //:ygg_host_linux_x86_64 (:bb_host)
+# from Reactant.jl's deps/ReactantExtra/BUILD for the BinaryBuilder musl host.
 BAZEL_BUILD_FLAGS+=(--host_cpu=k8)
-BAZEL_BUILD_FLAGS+=(--host_platform=//:linux_x86_64)
-BAZEL_BUILD_FLAGS+=(--host_crosstool_top=@//:ygg_host_toolchain_suite)
+BAZEL_BUILD_FLAGS+=(--host_platform=//:ygg_host_linux_x86_64)
+BAZEL_BUILD_FLAGS+=(--extra_execution_platforms=//:ygg_host_linux_x86_64)
+YGG_TARGET_TOOLCHAIN=""
 
 # `using_clang` comes from Enzyme-JAX, to handle clang-specific options.
 BAZEL_BUILD_FLAGS+=(--define=using_clang=true)
-
-if [[ "${bb_full_target}" == *gpu+none* ]]; then
-    BAZEL_BUILD_FLAGS+=(--crosstool_top=@//:ygg_cross_compile_toolchain_suite)
-fi
-
-# BAZEL_BUILD_FLAGS+=(--extra_execution_platforms=@xla//tools/toolchains/cross_compile/config:linux_x86_64)
 
 if [[ "${target}" == x86_64-apple-darwin* ]]; then
    BAZEL_CPU=darwin
@@ -195,8 +192,6 @@ elif [[ "${target}" == x86_64-w64-mingw32* ]]; then
 elif [[ "${target}" == aarch64-mingw32* ]]; then
    BAZEL_CPU=arm64_windows
 fi
-
-echo "register_toolchains(\\"//:cc_toolchain_for_ygg_host\\")" >> WORKSPACE
 
 if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--config=macos)
@@ -220,11 +215,11 @@ if [[ "${target}" == *-darwin* ]]; then
     if [[ "${target}" == x86_64* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:darwin_x86_64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_darwin_x86\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_darwin_x86"
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:darwin_arm64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_darwin_arm64\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_darwin_arm64"
     fi
     BAZEL_BUILD_FLAGS+=(--linkopt=-twolevel_namespace)
     BAZEL_BUILD_FLAGS+=(--define=clang_macos_x86_64=true)
@@ -236,6 +231,10 @@ if [[ "${target}" == *-darwin* ]]; then
     BAZEL_BUILD_FLAGS+=(--test_env=MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET})
     BAZEL_BUILD_FLAGS+=(--incompatible_remove_legacy_whole_archive)
     BAZEL_BUILD_FLAGS+=(--nolegacy_whole_archive)
+    # Tag compile flags with the SDK version so the remote cache never serves
+    # objects compiled against an older sysroot's libc++ (e.g. SDK 12.3 lacking
+    # std::source_location).
+    BAZEL_BUILD_FLAGS+=(--copt=-DREACTANT_MACOS_SDK=1400)
 fi
 
 if [[ "${target}" == *-mingw* ]]; then
@@ -251,11 +250,11 @@ if [[ "${target}" == *-mingw* ]]; then
     if [[ "${target}" == x86_64* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:win_x86_64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_win_x86\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_win_x86"
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:win_arm64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_win_arm64\\")" >> WORKSPACE
+        YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_win_arm64"
     fi
 fi
 
@@ -270,12 +269,22 @@ if [[ "${target}" == *-linux-* ]]; then
 
     if [[ "${target}" == x86_64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:linux_x86_64)
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_x86\\")" >> WORKSPACE
+        if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_cuda_x86"
+        elif [[ "${bb_full_target}" == *gpu+rocm* ]]; then
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_rocm_x86"
+        else
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_x86"
+        fi
     elif [[ "${target}" == aarch64-* ]]; then
         BAZEL_BUILD_FLAGS+=(--platforms=@//:linux_aarch64)
         BAZEL_BUILD_FLAGS+=(--cpu=${BAZEL_CPU})
         BAZEL_BUILD_FLAGS+=(--@xla//xla/tsl/framework/contraction:disable_onednn_contraction_kernel=True)
-        echo "register_toolchains(\\"//:cc_toolchain_for_ygg_aarch64\\")" >> WORKSPACE
+        if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_cuda_aarch64"
+        else
+            YGG_TARGET_TOOLCHAIN="//:cc_toolchain_for_ygg_aarch64"
+        fi
     fi
 fi
 
@@ -378,6 +387,13 @@ if [[ "${target}" == i686-* ]]; then
     BAZEL_BUILD_FLAGS+=(--define=build_with_mkl=false --define=enable_mkl=false)
 fi
 
+# Append BinaryBuilder target and host --extra_toolchains AFTER --config=cuda*/rocm
+# because Bazel reverses --extra_toolchains (last flag takes highest precedence).
+if [[ -n "${YGG_TARGET_TOOLCHAIN}" ]]; then
+    BAZEL_BUILD_FLAGS+=(--extra_toolchains=${YGG_TARGET_TOOLCHAIN})
+fi
+BAZEL_BUILD_FLAGS+=(--extra_toolchains=//:cc_toolchain_for_ygg_host)
+
 sed -i -e "s/BB_TARGET/${bb_target}/g" \
        -e "s/BB_FULL_TARGET/${bb_full_target}/g" \
        -e "s/GCC_VERSION/${GCC_VERSION}/g" \
@@ -394,6 +410,10 @@ sed -i -e "s/BB_TARGET/${bb_target}/g" \
 HOST_LD_LIBRARY_PATH="/opt/x86_64-linux-musl/x86_64-linux-musl/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 BAZEL_BUILD_FLAGS+=(--action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
 BAZEL_BUILD_FLAGS+=(--host_action_env=LD_LIBRARY_PATH=${HOST_LD_LIBRARY_PATH})
+# Actions that clear the environment via `exec env -` (e.g. CcEmbedData running
+# `filewrapper`) drop `LD_LIBRARY_PATH`, so also bake the host libstdc++ path
+# into host tool RPATHs.
+BAZEL_BUILD_FLAGS+=(--host_linkopt=-Wl,-rpath,/opt/x86_64-linux-musl/x86_64-linux-musl/lib64)
 
 export HERMETIC_PYTHON_VERSION=3.12
 
@@ -401,9 +421,21 @@ $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]}
 
 sed -i "s/^cc_library(/cc_library(linkstatic=True,/g" /workspace/bazel_root/*/external/llvm-raw/utils/bazel/llvm-project-overlay/mlir/BUILD.bazel
 sed -i "s/name = \\"protoc\\"/name = \\"protoc\\", features=[\\"fully_static_link\\"]/g" /workspace/bazel_root/*/external/com_google_protobuf/BUILD.bazel
+if [[ "${target}" == *-darwin* ]]; then
+    # macOS SDK 14.0 (Xcode 15 / libc++ 16) allocates on the constexpr heap in
+    # std::string(), so protobuf's C++20 constinit probe passes for a temporary
+    # but fails on `constinit fixed_address_empty_string{}`. Fall back to
+    # GlobalEmptyStringDynamicInit, matching upstream protobuf.
+    sed -i "s/GlobalEmptyStringConstexpr::HasConstexprDefaultConstructor(0)/false/g" \
+        /workspace/bazel_root/*/external/com_google_protobuf/src/google/protobuf/port.h
+fi
+
+LIBREACTANTEXTRA_TARGET=@enzyme_ad//src/enzyme_ad/jax/ReactantExtra:libReactantExtra.so
+LIBREACTANTEXTRA=$($BAZEL ${BAZEL_FLAGS[@]} cquery ${BAZEL_BUILD_FLAGS[@]} --output=files ${LIBREACTANTEXTRA_TARGET})
+echo "${LIBREACTANTEXTRA_TARGET} is built at ${LIBREACTANTEXTRA}"
 
 if [[ "${target}" == *-darwin* ]]; then
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so || echo stage1
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
     if [[ "${target}" == aarch64-* ]]; then
         # The host compiler is called at some point, but the GCC installation
         # dir is wrong in the compiler wrapper because it takes the GCC version from
@@ -417,59 +449,59 @@ if [[ "${target}" == *-darwin* ]]; then
     # build system insists on linking with `-whole_archive` also on macOS.  Until we figure
     # out how to make it stop doing this we have to manually do this.  Any other error
     # before the final linking stage is unexpected and will have to be dealt with.
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so || echo "Bazel build failed, proceed to manual linking, check if there are are non-linking errors"
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo "Bazel build failed, proceed to manual linking, check if there are are non-linking errors"
 
     # Manually remove `whole-archive` directive for the linker
     sed -i.bak1 -e "/whole-archive/d" \
                 -e "/gc-sections/d" \
-                bazel-bin/libReactantExtra.so-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
-    cc @bazel-bin/libReactantExtra.so-2.params
+    cc @${LIBREACTANTEXTRA}-0.params
 elif [[ "${target}" == *mingw32* ]]; then
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so || echo stage1
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
     sed -i.bak1 -e "/start-lib/d" \
                 -e "/end-lib/d" \
-                bazel-bin/libReactantExtra.so-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
     sed -i.bak1 -e "s/^ws2_32.lib/-lws2_32/g" \
                 -e "s/^ntdll.lib/-lntdll/g" \
                 -e "s/^winhttp.lib/-lwinhttp/g" \
                 -e "/crypt32.lib/d" \
-                bazel-bin/libReactantExtra.so-2.params
+                ${LIBREACTANTEXTRA}-0.params
 
-    echo "-lole32" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-loleaut32" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lshlwapi" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lshell32" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lshdocvw" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lshcore" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lcrypt32" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lbcrypt" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lsecur32" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-lmsvcrt" >> bazel-bin/libReactantExtra.so-2.params
-    echo "-luuid" >> bazel-bin/libReactantExtra.so-2.params
+    echo "-lole32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-loleaut32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshlwapi" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshell32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshdocvw" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lshcore" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lcrypt32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lbcrypt" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lsecur32" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-lmsvcrt" >> ${LIBREACTANTEXTRA}-0.params
+    echo "-luuid" >> ${LIBREACTANTEXTRA}-0.params
 
 
-    clang @bazel-bin/libReactantExtra.so-2.params
+    clang @${LIBREACTANTEXTRA}-0.params
 elif [[ "${target}" == aarch64-* ]] && [[ "${HERMETIC_CUDA_VERSION}" == *13.* ]]; then
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so || echo stage1
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
 
     cd ${WORKSPACE}/srcdir
     tar xf libnvvm*.tar.xz
     cd -
 
     cp /workspace/srcdir/libnvvm-linux-x86_64-*/nvvm/bin/cicc /workspace/bazel_root/*/external/cuda_nvvm/nvvm/bin/cicc
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET}
 elif [[ "${target}" == aarch64-* ]] && [[ "${HERMETIC_CUDA_VERSION}" == *12.* ]]; then
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so || echo stage1
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET} || echo stage1
     cp /workspace/srcdir/cuda_nvcc-linux-sbsa*-archive/lib/*.a /workspace/bazel_root/*/external/cuda_nvcc/lib/
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET}
 else
-    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} :libReactantExtra.so
+    $BAZEL ${BAZEL_FLAGS[@]} build ${BAZEL_BUILD_FLAGS[@]} ${LIBREACTANTEXTRA_TARGET}
 fi
 
-rm -f bazel-bin/libReactantExtraLib*
-rm -f bazel-bin/libReactant*params
+rm -f $(dirname ${LIBREACTANTEXTRA})/libReactantExtraLib*
+rm -f $(dirname ${LIBREACTANTEXTRA})/libReactant*params
 mkdir -p ${libdir}
 
 if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
@@ -486,7 +518,7 @@ if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
 
     # if [[ "${target}" == x86_64-linux-gnu ]] || [[ "${HERMETIC_CUDA_VERSION}" == *13.* ]]; then
     if [[ "${target}" == x86_64-linux-gnu ]]; then
-        NVCC_DIR=(bazel-bin/libReactantExtra.so.runfiles/cuda_nvcc)
+        NVCC_DIR=(${LIBREACTANTEXTRA}.runfiles/cuda_nvcc)
     else
         NVCC_DIR=(/workspace/srcdir/cuda_nvcc-linux-sbsa*-archive)
     fi
@@ -494,7 +526,7 @@ if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
     if [ -f "${NVCC_DIR[@]}/nvvm/libdevice/libdevice.10.bc" ]; then
         install -Dvm 644 "${NVCC_DIR[@]}/nvvm/libdevice/libdevice.10.bc" -t "${libdir}/cuda/nvvm/libdevice"
     else
-        install -Dvm 644 bazel-bin/libReactantExtra.so.runfiles/cuda_nvvm/nvvm/libdevice/libdevice.10.bc -t "${libdir}/cuda/nvvm/libdevice"
+        install -Dvm 644 ${LIBREACTANTEXTRA}.runfiles/cuda_nvvm/nvvm/libdevice/libdevice.10.bc -t "${libdir}/cuda/nvvm/libdevice"
     fi
 
     install -Dvm 755 "${NVCC_DIR[@]}/bin/ptxas" -t "${libdir}/cuda/bin"
@@ -502,7 +534,7 @@ if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
 
     # Simplify ridiculously long rpath of `libReactantExtra.so`,
     # we moved all deps in `${libdir}` anyway.
-    patchelf --set-rpath '$ORIGIN' bazel-bin/libReactantExtra.so
+    patchelf --set-rpath '$ORIGIN' ${LIBREACTANTEXTRA}
 
 fi
 
@@ -712,16 +744,32 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
        -t ${libdir}/llvm/amdgcn/bitcode
     ln -sf llvm/amdgcn ${libdir}/amdgcn
 
+    # `enzymexla-gpu-module-to-binary` (MLIR's ROCDL target) links device
+    # kernels out-of-process via `<toolkit>/llvm/bin/ld.lld` against
+    # `<toolkit>/amdgcn/bitcode/*.bc`. Keep `lld`'s `libLLVM.so.*` in a private
+    # `llvm/lld-lib` directory rather than `llvm/lib` (which is on `RUNPATH` of
+    # `libroctx64` / `libhiprtc-builtins`) so it can never be loaded in-process.
+    install -Dvm 755 \
+        $ROCM_PATH/lib/llvm/bin/lld \
+        ${libdir}/llvm/bin/lld
+    patchelf --set-rpath '$ORIGIN/../lld-lib:$ORIGIN/../../rocm_sysdeps/lib' \
+        ${libdir}/llvm/bin/lld
+    ln -sf lld ${libdir}/llvm/bin/ld.lld
+
+    install -Dvm 755 \
+        $ROCM_PATH/lib/llvm/lib/libLLVM.so.* \
+        -t ${libdir}/llvm/lld-lib
+
     # Simplify ridiculously long rpath of `libReactantExtra.so`,
     # we moved all deps in `${libdir}` anyway.
-    patchelf --set-rpath '$ORIGIN:$ORIGIN/rocm_sysdeps/lib' bazel-bin/libReactantExtra.so
+    patchelf --set-rpath '$ORIGIN:$ORIGIN/rocm_sysdeps/lib' ${LIBREACTANTEXTRA}
 
     # The artifact has to load without a system ROCm: every library a bundled
     # library needs must be bundled too, or come from glibc / libstdc++.
     provided=$( (find ${libdir} \( -name '*.so' -o -name '*.so.*' \) -printf '%f\n'; \
                  find ${libdir} \( -name '*.so' -o -name '*.so.*' \) -type f -exec readelf -d {} + | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p') | sort -u )
     unbundled=0
-    for lib in $(find ${libdir} \( -name '*.so' -o -name '*.so.*' \) -type f); do
+    for lib in $(find ${libdir} \( -name '*.so' -o -name '*.so.*' \) -type f) ${libdir}/llvm/bin/lld; do
         for need in $(readelf -d "$lib" | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p'); do
             case "$need" in
                 libc.so.6|libm.so.6|libdl.so.2|libpthread.so.0|librt.so.1|libgcc_s.so.1|libstdc++.so.6|ld-linux-x86-64.so.2) continue;;
@@ -781,15 +829,17 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
 fi
 
 
-install -Dvm 755 bazel-bin/libReactantExtra.so "${libdir}/libReactantExtra.${dlext}"
+install -Dvm 755 ${LIBREACTANTEXTRA} "${libdir}/libReactantExtra.${dlext}"
 install_license ../../LICENSE
 """
 
 # Compiling LLVM components within XLA requires macOS SDK 10.14
 # and then we use `std::reinterpret_pointer_cast` in ReactantExtra
 # which requires macOS SDK 11.3.
-# Install a newer SDK which supports C++20
-sources, script = require_macos_sdk("12.3", sources, script)
+# Install macOS SDK 14.0 for its C++20-capable libc++ (<coroutine>, fixed
+# std::bind_front in __functional/perfect_forward.h) while keeping 12.3
+# deployment compatibility.
+sources, script = require_macos_sdk("14.0", sources, script; deployment_target="12.3")
 
 
 # determine exactly which tarballs we should build
@@ -1055,8 +1105,8 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
                # instead of pulling in lib/llvm/lib/libLLVM.so next to the LLVM in
                # libReactantExtra (ROCm/TheRock#3731, ROCm/llvm-project#2389).
                push!(platform_sources,
-                  FileSource("https://rc.repo.amd.com/rocm/core/tarball/therock-dist-linux-multiarch-10.2.0rc0.tar.gz",
-                                "612f68eabc5bb51905413a9b84d72e0a37a3f0c2a8a880cec018f85219d1890d")
+                  FileSource("https://stable.repo.amd.com/rocm/core/tarball/therock-dist-linux-multiarch-10.2.0.tar.gz",
+                                "6ac0b54de1a410b9727c37607c4c2cb6b4795c3db0a9b01393bccc8d8d01e87b")
                   )
                end
         end
@@ -1144,6 +1194,8 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
                   LibraryProduct([lib, lib], Symbol(san);
                                  dont_dlopen=true, dlopen_flags=[:RTLD_LOCAL]))
         end
+        push!(products, ExecutableProduct(["ld.lld"], :ld_lld, "lib/llvm/bin"))
+        push!(products, FileProduct("lib/amdgcn/bitcode/ocml.bc", :ocml_bc))
     end
 
     push!(builds, (;
