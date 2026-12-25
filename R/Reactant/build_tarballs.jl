@@ -7,8 +7,8 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "Reactant"
 repo = "https://github.com/EnzymeAD/Reactant.jl.git"
-reactant_commit = "e9b07d5560db1cc1383cd890830aea05821e96af"
-version = v"0.0.464"
+reactant_commit = "77d0db570d239ebcf6a4c03a5a15587e32b52664"
+version = v"0.0.465"
 
 sources = [
    GitSource(repo, reactant_commit),
