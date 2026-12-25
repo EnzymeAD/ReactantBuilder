@@ -61,8 +61,8 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     # Drop the build suffix TheRock puts after the version (`.so.7.15.26333-0000000`).
     for lib in libhiprtc-builtins libhiprtc libamdhip64; do
         for versioned in $ROCM_PATH/lib/${lib}.so.*-*; do
-            mv ${versioned} ${versioned%-*}
-            ln -sf ${versioned%-*} $ROCM_PATH/lib/${lib}.so.7
+            mv "${versioned}" "${versioned%-*}"
+            ln -sf "$(basename "${versioned%-*}")" "$ROCM_PATH/lib/${lib}.so.7"
         done
     done
     ROCM_CLANG_VERSION=$(ls $ROCM_PATH/lib/llvm/lib/clang)
@@ -544,155 +544,67 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     find bazel-bin
     find ${libdir}
 
-    install -Dvm 755 \
+    # Copy shared libraries while preserving symlinks. GNU `install` dereferences
+    # symlinks into duplicate regular files, which breaks dynamic-linker
+    # deduplication and causes `libamdhip64.so` and `libamdhip64.so.7` to be
+    # loaded as two separate HIP runtimes when another package (such as
+    # AMDGPU.jl) loads `libamdhip64` (Reactant.jl#4034).
+    install_so() {
+        local dest="$1"
+        shift
+        mkdir -p "$dest"
+        local src base
+        for src in "$@"; do
+            base=$(basename "$src")
+            rm -f "$dest/$base"
+            cp -av "$src" "$dest/$base"
+            if [[ ! -L "$src" ]]; then
+                chmod 755 "$dest/$base"
+            fi
+        done
+    }
+
+    install_so ${libdir}/rocm_sysdeps/lib \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_dw.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_numa.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_z.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_bz2.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_zstd.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_elf.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_drm.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_drm_amdgpu.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_liblzma.so* \
-        -t ${libdir}/rocm_sysdeps/lib
+        $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_sqlite3.so*
 
-    install -Dvm 755 \
-        $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_sqlite3.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
+    install_so ${libdir} \
         $ROCM_PATH/lib/libMIOpen.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhsa-runtime64.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhsa-amd-aqlprofile64.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librccl.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librocprofiler-register.so* \
-        -t ${libdir}
-
-   install -Dvm 755 \
         $ROCM_PATH/lib/librocm-core.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libroctx64.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librocfft.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librocsparse.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librocblas.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhiprtc.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhiprtc-builtins.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhipblaslt.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libamdhip64.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librocroller.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/librocsolver.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhipfft*.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/libhipsolver.so* \
-        -t ${libdir}
+        $ROCM_PATH/lib/libamd_comgr.so*
 
-    install -Dvm 755 \
-        $ROCM_PATH/lib/libamd_comgr.so* \
-        -t ${libdir}
-
-     install -Dvm 755 \
+    install_so ${libdir}/host-math/lib \
         $ROCM_PATH/lib/host-math/lib/libcholmod.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
         $ROCM_PATH/lib/host-math/lib/libamd.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
         $ROCM_PATH/lib/host-math/lib/libcamd.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
         $ROCM_PATH/lib/host-math/lib/libccolamd.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
         $ROCM_PATH/lib/host-math/lib/libcolamd.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
         $ROCM_PATH/lib/host-math/lib/librocm-openblas.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
-        $ROCM_PATH/lib/host-math/lib/libsuitesparseconfig.so* \
-       -t ${libdir}/host-math/lib
-
-     install -Dvm 755 \
-        $ROCM_PATH/lib/host-math/lib/libsuitesparseconfig.so* \
-       -t ${libdir}/host-math/lib
-
-
+        $ROCM_PATH/lib/host-math/lib/libsuitesparseconfig.so*
 
     # Since ROCm 10.2 libamd_comgr links LLVM/Clang statically and hides them
     # behind its version script (ROCm/TheRock#3731, ROCm/llvm-project#2389),
@@ -703,41 +615,28 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
     # the netlink sysdeps, and the HSA runtime loads rocdxg on WSL2. Without
     # them the artifact only loads with a system ROCm on LD_LIBRARY_PATH
     # (Reactant.jl#2072).
-    install -Dvm 755 \
+    install_so ${libdir} \
         $ROCM_PATH/lib/librocm_kpack.so* \
-        -t ${libdir}
-
-    install -Dvm 755 \
-        $ROCM_PATH/lib/liborigami.so* \
-        -t ${libdir}
+        $ROCM_PATH/lib/liborigami.so*
 
     # ROCm 10.2's hipblaslt loads its kernels through libtensilelite-host,
     # which in turn needs LLVM's OpenMP runtime from the toolchain's
     # target-specific lib directory (on its RUNPATH as
     # $ORIGIN/llvm/lib/x86_64-unknown-linux-gnu).
-    install -Dvm 755 \
-        $ROCM_PATH/lib/libtensilelite-host.so* \
-        -t ${libdir}
+    install_so ${libdir} \
+        $ROCM_PATH/lib/libtensilelite-host.so*
 
     install -Dvm 755 \
         $ROCM_PATH/lib/llvm/lib/x86_64-unknown-linux-gnu/libomp.so \
         -t ${libdir}/llvm/lib/x86_64-unknown-linux-gnu
 
-    install -Dvm 755 \
-        $ROCM_PATH/lib/librocdxg.so* \
-        -t ${libdir}
+    install_so ${libdir} \
+        $ROCM_PATH/lib/librocdxg.so*
 
-    install -Dvm 755 \
+    install_so ${libdir}/rocm_sysdeps/lib \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_mnl.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
         $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_nl_3.so* \
-        -t ${libdir}/rocm_sysdeps/lib
-
-    install -Dvm 755 \
-        $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_nl_genl_3.so* \
-        -t ${libdir}/rocm_sysdeps/lib
+        $ROCM_PATH/lib/rocm_sysdeps/lib/librocm_sysdeps_nl_genl_3.so*
 
      install -Dvm 755 \
         $ROCM_PATH/lib/llvm/amdgcn/bitcode/* \
@@ -781,6 +680,29 @@ if [[ "${bb_full_target}" == *gpu+rocm* ]]; then
         done
     done
     [ $unbundled -eq 0 ]
+
+    # Every symlink under `${libdir}` must be relative and resolve inside `${libdir}`.
+    libdir_real=$(readlink -f "${libdir}")
+    bad_links=0
+    while IFS= read -r link; do
+        target=$(readlink "$link")
+        resolved=$(readlink -f "$link")
+        if [[ "$target" == /* ]]; then
+            echo "ERROR: ${link#${libdir}/} is an absolute symlink -> $target"
+            bad_links=1
+        elif [[ ! -e "$link" ]]; then
+            echo "ERROR: ${link#${libdir}/} is a dangling symlink -> $target"
+            bad_links=1
+        elif [[ "$resolved" != "$libdir_real"/* ]]; then
+            echo "ERROR: ${link#${libdir}/} resolves outside libdir -> $resolved"
+            bad_links=1
+        fi
+    done < <(find "${libdir}" -type l)
+    [ $bad_links -eq 0 ]
+
+    # `libamdhip64.so` and `libamdhip64.so.7` must alias the same file so the
+    # dynamic linker does not load two separate HIP runtimes (Reactant.jl#4034).
+    [ "${libdir}/libamdhip64.so" -ef "${libdir}/libamdhip64.so.7" ]
 
 fi
 
