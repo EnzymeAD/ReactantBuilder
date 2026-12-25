@@ -4,6 +4,7 @@ const Reactant_UUID = Base.UUID("0192cb87-2b54-54ad-80e0-3be72ad8a3c0")
 const preferences = Base.get_preferences(Reactant_UUID)
 Base.record_compiletime_preference(Reactant_UUID, "mode")
 Base.record_compiletime_preference(Reactant_UUID, "gpu")
+Base.record_compiletime_preference(Reactant_UUID, "rocm_arch")
 
 const mode_preference = if haskey(preferences, "mode")
     expected = ("opt", "dbg")
@@ -39,6 +40,35 @@ const gpu_version_preference = if haskey(preferences, "gpu_version")
     end
 else
     nothing
+end
+
+# `rocm_archs`, defined by build_tarballs.jl ahead of this file, lists what the
+# ROCm artifacts were built against: "multiarch" for the ROCm distribution that
+# covers every GPU architecture, anything else for the distribution of that one
+# GPU architecture family.
+const rocm_arch_preference = if haskey(preferences, "rocm_arch")
+    if isa(preferences["rocm_arch"], String) && preferences["rocm_arch"] in rocm_archs
+        preferences["rocm_arch"]
+    else
+        @error "ROCm architecture preference is not valid; expected $(join(rocm_archs, ", ", ", or ")), but got '$(preferences["rocm_arch"])'"
+        nothing
+    end
+else
+    nothing
+end
+
+# The entry of `rocm_archs` to use for the GPUs of this host, or `nothing` if
+# no ROCm artifact supports them. `ROCmRuntime`, also defined ahead of this
+# file, is the platform augmentation of AMDGPU.jl's ROCm_Runtime.
+function rocm_arch_tag()
+    rocm_arch_preference === nothing || return rocm_arch_preference
+    # A host can hold GPUs of several families; `rocm_arch` lists the newest
+    # architecture first.
+    for arch in ROCmRuntime.rocm_arch(), family in rocm_archs
+        family == "multiarch" && continue
+        ROCmRuntime.rocm_arch_comparison_strategy(family, arch, true, false) && return family
+    end
+    return "multiarch" in rocm_archs ? "multiarch" : nothing
 end
 
 # adapted from `cudaRuntimeGetVersion` in CUDA_Runtime_jll
@@ -195,16 +225,20 @@ function augment_platform!(platform::Platform)
         # if we've found a system driver, put a dependency on it,
         # so that we get recompiled if the driver changes.
 	if amdDriverInitialized() && (gpu == "undecided" || no_cuda_devices)
-            #roname = ""
-            #handle = Libdl.dlopen(roname)
-            #path = Libdl.dlpath(handle)
-            #Libdl.dlclose(handle)
-	    gpu_version_tag = "10.2"
+            if rocm_arch_tag() === nothing
+                @debug "Found no ROCm artifact for the AMD GPUs of this host; available: $(join(rocm_archs, ", "))"
+            else
+                #roname = ""
+                #handle = Libdl.dlopen(roname)
+                #path = Libdl.dlpath(handle)
+                #Libdl.dlclose(handle)
+                gpu_version_tag = "10.2"
 
-            #@debug "Adding include dependency on $(path)"
-            #Base.include_dependency(path)
-            gpu = "rocm"
-			should_add_cuda_dependency = nothing
+                #@debug "Adding include dependency on $(path)"
+                #Base.include_dependency(path)
+                gpu = "rocm"
+                should_add_cuda_dependency = nothing
+            end
         end
 
 	if should_add_cuda_dependency != nothing
@@ -228,6 +262,10 @@ function augment_platform!(platform::Platform)
     gpu_version_tag = get(ENV, "REACTANT_GPU_VERSION", gpu_version_tag)
     if !haskey(platform, "gpu_version")
         platform["gpu_version"] = gpu_version_tag
+    end
+
+    if platform["gpu"] == "rocm" && !haskey(platform, "rocm_arch")
+        platform["rocm_arch"] = get(ENV, "REACTANT_ROCM_ARCH", something(rocm_arch_tag(), "none"))
     end
 
     return platform
