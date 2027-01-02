@@ -4,6 +4,7 @@ using Base.BinaryPlatforms
 const YGGDRASIL_DIR = "../.."
 include(joinpath(YGGDRASIL_DIR, "fancy_toys.jl"))
 include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
+include(joinpath(@__DIR__, "bazelrc.jl"))
 
 name = "Reactant"
 repo = "https://github.com/EnzymeAD/Reactant.jl.git"
@@ -15,6 +16,34 @@ sources = [
    FileSource("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B6/OpenJDK21U-jdk_x64_alpine-linux_hotspot_21.0.7_6.tar.gz", "79ecc4b213d21ae5c389bea13c6ed23ca4804a45b7b076983356c28105580013"),
    FileSource("https://github.com/JuliaBinaryWrappers/Bazel_jll.jl/releases/download/Bazel-v8.8.2%2B0/Bazel.v8.8.2.x86_64-linux-musl-cxx11.tar.gz", "670999488ae601efec03fb0e05da9d8e57ee2963b7c55c40e1b0286d3a0dd2f5")
 ]
+
+# Some dynamic CUDA libraries are loaded at runtime from external JLLs rather than bundled, so
+# their versions must be compatible with the ones that `.bazelrc` makes XLA build against.  Read
+# those from the pinned commit now, as the compat bounds have to be known before the sources are
+# fetched.  This errors out if the Bazel configs disagree, or if no compatible version of the JLL
+# is registered.  Fields:
+# * `var`: the `--repo_env` variable in `.bazelrc` setting the version of the library;
+# * `configs`: the Bazel configs (i.e. CUDA versions) in which the library is linked dynamically
+#   and taken from the JLL;
+# * `libs`: prefixes of the names of the libraries to not bundle;
+# * `policy`: which versions of the JLL are compatible, see `external_lib_compat`.
+bazelrc = parse_bazelrc(fetch_bazelrc(repo, reactant_commit))
+cuda_external_libs = map([
+    (; jll="NCCL_jll", uuid="4d6d38e4-5b87-5e63-912a-873ff2d649b7", var="HERMETIC_NCCL_VERSION",
+       configs=("cuda12", "cuda13"), libs=["libnccl"], policy=:exact),
+    # cuDNN is linked statically with CUDA 13.  XLA accepts at runtime any cuDNN with the same major
+    # version and an equal or higher minor version than the one it was built against.
+    (; jll="CUDNN_jll", uuid="62b44479-cb7b-5706-934f-f13b2eb2e645", var="HERMETIC_CUDNN_VERSION",
+       configs=("cuda12",), libs=["libcudnn"], policy=:minor),
+]) do lib
+    (; lib..., external_lib_compat(bazelrc, lib.var, lib.configs, lib.jll; lib.policy)...)
+end
+
+# The Bazel config used for `platform`, chosen the same way as in the build script.
+function cuda_config(platform)
+    platform["gpu"] == "cuda" || return nothing
+    return VersionNumber(platform["gpu_version"]) >= v"13" ? "cuda13" : "cuda12"
+end
 
 # When we run CI in Enzyme-JAX repository we need to be able to change the commit to check out.
 enzyme_jax_commit = get(ENV, "ENZYME_JAX_COMMIT", "")
@@ -302,10 +331,24 @@ fi
 if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
     BAZEL_BUILD_FLAGS+=(--repo_env=HERMETIC_CUDA_VERSION="${HERMETIC_CUDA_VERSION}")
     if [[ "${HERMETIC_CUDA_VERSION}" == *13.* ]]; then
-        BAZEL_BUILD_FLAGS+=(--config=cuda13)
+        CUDA_CONFIG=cuda13
     else
-        BAZEL_BUILD_FLAGS+=(--config=cuda12)
+        CUDA_CONFIG=cuda12
     fi
+    BAZEL_BUILD_FLAGS+=(--config=${CUDA_CONFIG})
+
+    # Some libraries come from external JLLs, whose compat bounds were derived from the versions
+    # read from this `.bazelrc` when the recipe was evaluated: check they agree.
+    for repo_env in ${CUDA_EXTERNAL_REPO_ENV}; do
+        var="${repo_env%%=*}"
+        value="${repo_env#*=}"
+        lines=$(grep -E "^[[:space:]]*[a-z]+:${CUDA_CONFIG}[[:space:]].*${var}=" .bazelrc || true)
+        if [[ -z "${lines}" ]] || grep -vqF "${var}=\\"${value}\\"" <<< "${lines}"; then
+            echo "ERROR: .bazelrc does not set ${var} to ${value} for config ${CUDA_CONFIG}, as expected by the recipe:"
+            grep "${var}" .bazelrc
+            exit 1
+        fi
+    done
 
     if [[ "${target}" != x86_64-linux-gnu ]]; then
         # This is the standard `LD_LIBRARY_PATH` we have in our environment + `/usr/lib/csl-glibc-x86_64` to be able to run host `nvcc`/`ptxas`/`fatbinary` during compilation.
@@ -508,13 +551,10 @@ if [[ "${bb_full_target}" == *gpu+cuda* ]]; then
     rm -rf bazel-bin/_solib_local/*stub*/*so*
     cp -v bazel-bin/_solib_local/*/*so* ${libdir}
 
-    # cuDNN dlopens `libcudnn_engines_tensor_ir` itself, so it isn't linked and doesn't
-    # end up in `_solib_local`: copy it next to the other cuDNN libraries when cuDNN is
-    # dynamically linked. See https://github.com/google-ml-infra/rules_ml_toolchain/pull/292
-    TENSOR_IR=(/workspace/bazel_root/*/external/cuda_cudnn/lib/libcudnn_engines_tensor_ir.so.9)
-    if [ -f "${libdir}/libcudnn_graph.so.9" ] && [ -f "${TENSOR_IR[0]}" ]; then
-        cp -vL "${TENSOR_IR[0]}" ${libdir}
-    fi
+    # These libraries (name prefixes) are provided at runtime by external JLLs.
+    for lib in ${CUDA_EXTERNAL_LIBS}; do
+        rm -fv ${libdir}/${lib}*.so*
+    done
 
     # if [[ "${target}" == x86_64-linux-gnu ]] || [[ "${HERMETIC_CUDA_VERSION}" == *13.* ]]; then
     if [[ "${target}" == x86_64-linux-gnu ]]; then
@@ -953,6 +993,9 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
         "10.2" => "10.2.0",
     )
 
+    # Libraries taken from external JLLs in this build.
+    external_libs = filter(lib -> cuda_config(augmented_platform) in lib.configs, cuda_external_libs)
+
     prefix="""
     MODE=$(mode)
     HERMETIC_CUDA_VERSION=$(hermetic_cuda_version_map[cuda_version])
@@ -961,6 +1004,8 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
     USE_GCPCACHE=$(get(ENV, "GITHUB_ACTIONS", "false") == "true" && startswith(get(ENV, "RUNNER_NAME", ""), "jll"))
     ENZYME_JAX_COMMIT=$(enzyme_jax_commit)
     HERMETIC_ROCM_VERSION=$(hermetic_rocm_version_map[rocm_version])
+    CUDA_EXTERNAL_LIBS="$(join(Iterators.flatten(lib.libs for lib in external_libs), ' '))"
+    CUDA_EXTERNAL_REPO_ENV="$(join(("$(lib.var)=$(lib.version)" for lib in external_libs), ' '))"
     """
     platform_sources = BinaryBuilder.AbstractSource[sources...]
 
@@ -1072,29 +1117,15 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
     ]
 
     if gpu == "cuda"
+        # libnccl and libcudnn* come from NCCL_jll and CUDNN_jll, see `cuda_external_libs`.
         libs = String[
-                "libnccl",
                 # "libcuda",
                 # "libnvshmem_host",
                 # "nvshmem_bootstrap_uid",
                 # "nvshmem_transport_ibrc"
         ]
-        cudnn = VersionNumber(cuda_version) < v"13"
         nvrtc = VersionNumber(cuda_version) < v"13"
         others = false # VersionNumber(cuda_version) >= v"13"
-        if cudnn
-        append!(libs, String[
-                "libcudnn_engines_precompiled",
-                "libcudnn_heuristic",
-                "libcudnn_cnn",
-                "libcudnn_adv",
-                "libcudnn",
-                "libcudnn_ops",
-                "libcudnn_graph",
-                "libcudnn_engines_runtime_compiled",
-                "libcudnn_engines_tensor_ir",
-                ])
-        end
         if nvrtc
         append!(libs, String[
                 "libnvrtc",
@@ -1155,6 +1186,21 @@ for gpu in ("none", "cuda", "rocm"), mode in ("opt", "dbg"), cuda_version in ("n
                    dependencies, products, sources=platform_sources,
                    platforms=[augmented_platform], script=prefix*script, preferred_gcc_version, preferred_llvm_version
     ))
+end
+
+# The JLLs in `cuda_external_libs` are needed at runtime only on the CUDA platforms whose Bazel
+# config takes the library from them.  Use the very same dependency object for all builds, so that
+# the entries in the metadata of the different builds are merged into one.  They're
+# `RuntimeDependency`s because we don't need them at build time (XLA uses its own hermetic
+# libraries, and the platform tags of the JLLs don't match ours anyway).
+for lib in cuda_external_libs
+    lib_builds = filter(build -> cuda_config(only(build.platforms)) in lib.configs, builds)
+    isempty(lib_builds) && continue
+    dependency = RuntimeDependency(PackageSpec(; name=lib.jll, uuid=lib.uuid);
+                                   lib.compat, platforms=[only(build.platforms) for build in lib_builds])
+    for build in lib_builds
+        push!(build.dependencies, dependency)
+    end
 end
 
 # don't allow `build_tarballs` to override platform selection based on ARGS.
