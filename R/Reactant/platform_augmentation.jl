@@ -96,6 +96,41 @@ function cuDeviceGetCount(library_handle)
     return version
 end
 
+# Compute capability of every visible device. `cuInit` must have succeeded.
+function cuDeviceComputeCapabilities(library_handle, device_count)
+    capabilities = VersionNumber[]
+    get_handle = Libdl.dlsym(library_handle, "cuDeviceGet"; throw_error=false)
+    attribute_handle = Libdl.dlsym(library_handle, "cuDeviceGetAttribute"; throw_error=false)
+    if get_handle === nothing || attribute_handle === nothing
+        @debug "CUDA Driver library seems invalid (does not contain 'cuDeviceGet' or 'cuDeviceGetAttribute')"
+        return capabilities
+    end
+    for ordinal in 0:(device_count - 1)
+        device, major, minor = Ref{Cint}(), Ref{Cint}(), Ref{Cint}()
+        status = ccall(get_handle, Cint, (Ptr{Cint}, Cint), device, ordinal)
+        # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75, ..._MINOR = 76
+        for (value, attribute) in ((major, 75), (minor, 76))
+            status == 0 || break
+            status = ccall(attribute_handle, Cint, (Ptr{Cint}, Cint, Cint), value, attribute, device[])
+        end
+        if status != 0
+            @debug "Querying CUDA device $(ordinal) failed with status $(status)"
+            continue
+        end
+        push!(capabilities, VersionNumber(major[], minor[]))
+    end
+    @debug "Detected CUDA compute capabilities $(join(capabilities, ", "))"
+    return capabilities
+end
+
+# CUDA 13 dropped the architectures before compute capability 7.5 (Maxwell, Pascal, Volta),
+# which need the CUDA 12.9 build even under a CUDA 13 driver. A machine that also has a
+# device CUDA 12.9 cannot target gets the CUDA 13 build, in favor of the newer device.
+function needs_cuda12(capabilities)
+    requires_cuda13(capability) = capability in (v"8.8", v"10.7", v"11.0") || capability > v"12.1"
+    return any(<(v"7.5"), capabilities) && !any(requires_cuda13, capabilities)
+end
+
 function amdDriverInitialized()::Bool
     amdgpu_module_path = "/sys/module/amdgpu"
 
@@ -170,6 +205,7 @@ function augment_platform!(platform::Platform)
             handle = Libdl.dlopen(cuname)
             current_cuda_version = cuDriverGetVersion(handle)
 	        device_count = cuDeviceGetCount(handle)
+            capabilities = cuDeviceComputeCapabilities(handle, something(device_count, 0))
 	        path = Libdl.dlpath(handle)
             Libdl.dlclose(handle)
 
@@ -180,7 +216,7 @@ function augment_platform!(platform::Platform)
                 if v"12" <= current_cuda_version < v"13"
                     gpu_version_tag = "12.9"
                 elseif v"13.0" <= current_cuda_version < v"14"
-                    gpu_version_tag = "13.1"
+                    gpu_version_tag = needs_cuda12(capabilities) ? "12.9" : "13.1"
                 else
                     @warn "CUDA version $(current_cuda_version) in $(path) not supported with this version of Reactant (min supported: 12)"
                 end
